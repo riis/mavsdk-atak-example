@@ -1,5 +1,4 @@
-
-task setupTypst {
+tasks.register('setupTypst') {
     group = "typst"
     description = "Sets up Typst by downloading and extracting the binary."
 
@@ -52,7 +51,8 @@ task setupTypst {
     }
 }
 
-task runTypst(dependsOn: setupTypst) {
+tasks.register('runTypst') {
+    dependsOn setupTypst
     group = "typst"
     description = "Runs the Typst executable with the first .typ file (excluding formatting.typ)."
 
@@ -96,7 +96,8 @@ task runTypst(dependsOn: setupTypst) {
         // Check if 'typst' is available
         def typstExecutable = 'typst'
         if (!new File(typstExecutable).exists()) {
-            typstExecutable = "${extractDir}/typst"  // Use the local executable if 'typst' is not found
+            typstExecutable = "${extractDir}/typst"
+            // Use the local executable if 'typst' is not found
         }
 
         // Run the typst compile command

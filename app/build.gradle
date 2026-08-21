@@ -72,8 +72,8 @@ buildscript {
 }
 
 plugins {
-    id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
 }
 apply {
     plugin("atak-takdev-plugin")
@@ -107,7 +107,7 @@ def supportedFlavors =
         ]
 
 android {
-    compileSdk = 37
+    compileSdk = libs.versions.android.compileSdk.get().toInteger()
     ndkVersion "30.0.15729638"
     namespace 'com.atakmap.android.plugintemplate.plugin'
 
@@ -231,8 +231,8 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion 24
-        targetSdkVersion 34
+        minSdkVersion libs.versions.android.minSdk.get().toInteger()
+        targetSdkVersion libs.versions.android.targetSdk.get().toInteger()
 
         def runTasks = gradle.startParameter.taskNames
         if(runTasks.toString().contains('bundle')) {
@@ -287,10 +287,10 @@ def getCommandFlavor() {
 
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.19.0'
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-rx3:1.11.0'
-    implementation 'io.mavsdk:mavsdk:3.16.0'
-    implementation 'io.mavsdk:mavsdk-server:3.16.0'
+    implementation libs.androidx.core.ktx
+    implementation libs.kotlinx.coroutines.rx3
+    implementation libs.mavsdk
+    implementation libs.mavsdk.server
     implementation fileTree(dir: 'libs', include: '*.jar')
 }
 

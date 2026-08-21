@@ -1,0 +1,19 @@
+[versions]
+android-compileSdk = "37"
+android-minSdk = "24"
+android-targetSdk = "34"
+agp = "8.13.0"
+coreKtx = "1.19.0"
+kotlin = "2.4.10"
+kotlinxCoroutinesRx3 = "1.11.0"
+mavsdk = "3.16.0"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+kotlinx-coroutines-rx3 = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-rx3", version.ref = "kotlinxCoroutinesRx3" }
+mavsdk = { group = "io.mavsdk", name = "mavsdk", version.ref = "mavsdk" }
+mavsdk-server = { group = "io.mavsdk", name = "mavsdk-server", version.ref = "mavsdk" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

@@ -67,6 +67,17 @@ implementation 'io.mavsdk:mavsdk:3.16.0'
 implementation 'io.mavsdk:mavsdk-server:3.16.0'
 ```
 
+This project also moved these coordinates into `gradle/libs.versions.toml`:                                                                                                                   
+                                                                                                                                                                                              
+```toml                                                                                                                                                                                       
+[versions]                                                                                                                                                                                    
+mavsdk = "3.16.0"                                                                                                                                                                             
+                                                                                                                                                                                              
+[libraries]                                                                                                                                                                                   
+mavsdk = { group = "io.mavsdk", name = "mavsdk", version.ref = "mavsdk" }                                                                                                                     
+mavsdk-server = { group = "io.mavsdk", name = "mavsdk-server", version.ref = "mavsdk" }
+```
+
 ## 2. `MavsdkServer` now requires a `Context`
 
 3.16.0's `MavsdkServer` constructor takes an Android `Context` (it needs a writable cache directory for gRPC metadata). The plugin's own `pluginContext` (from `PluginContextProvider`) can't be used for this: it's a `createPackageContext()`-style resource context that can read the plugin's resources but has no filesystem write access to the plugin package's private data dir, since plugin code actually runs under ATAK's process/uid, not the plugin's own uid. Use the host app's context instead:

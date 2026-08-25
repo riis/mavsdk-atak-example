@@ -266,19 +266,19 @@ afterEvaluate {
 
 // modified code to find the current flavor in progress
 def getCommandFlavor() {
-    String  tskReqStr = getGradle().getStartParameter().getTaskRequests().toString()
+    String tskReqStr = getGradle().getStartParameter().getTaskRequests().toString()
 
     Pattern pattern
-    if( tskReqStr.contains( "assemble" ) )
+    if (tskReqStr.contains("assemble")) {
         pattern = Pattern.compile("assemble(\\w+)(Release|Debug)")
-    else if( tskReqStr.contains( "install" ) )
+    } else if (tskReqStr.contains("install")) {
         pattern = Pattern.compile("install(\\w+)(Release|Debug)")
-    else
+    } else {
         pattern = Pattern.compile("generate(\\w+)(Release|Debug)")
-
+    }
     Matcher matcher = pattern.matcher(tskReqStr)
 
-    if( matcher.find() ) {
+    if (matcher.find()) {
         return matcher.group(1)
     } else {
         return "Civ"

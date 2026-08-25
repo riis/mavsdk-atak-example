@@ -63,6 +63,7 @@ class PluginTemplate(
         mavsdkServer = MavsdkServer(appContext)
         templateView = PluginLayoutInflater.inflate(pluginContext, R.layout.main_layout, null)
         locationTextView = templateView.findViewById(R.id.locationTextView)
+        locationTextView.text = pluginContext.getString(R.string.position_lat_long, 0.0, 0.0)
         // initialize the toolbar button for the plugin
 
         // create the button and set the identifier to be well known
@@ -143,7 +144,7 @@ class PluginTemplate(
                 telemetry.apply {
                     position
                         .asDistinctFlow()
-                        .map { pos -> "Position: ${pos.latitudeDeg}, ${pos.longitudeDeg}" }
+                        .map { pos -> pluginContext.getString(R.string.position_lat_long, pos.latitudeDeg, pos.longitudeDeg) }
                         .subscribe { locationTextView.text = it }
                     armed
                         .asDistinctFlow()

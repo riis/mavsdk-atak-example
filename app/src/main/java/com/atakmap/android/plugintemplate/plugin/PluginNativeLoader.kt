@@ -20,14 +20,16 @@ object PluginNativeLoader {
     fun init(context: Context) {
         if (ndl == null) {
             try {
-                ndl = context.getPackageManager()
-                    .getApplicationInfo(
-                        context.getPackageName(),
-                        0
-                    ).nativeLibraryDir
+                ndl =
+                    context
+                        .getPackageManager()
+                        .getApplicationInfo(
+                            context.getPackageName(),
+                            0,
+                        ).nativeLibraryDir
             } catch (e: Exception) {
                 throw IllegalArgumentException(
-                    "native library loading will fail, unable to grab the nativeLibraryDir from the package name"
+                    "native library loading will fail, unable to grab the nativeLibraryDir from the package name",
                 )
             }
         }
@@ -41,11 +43,8 @@ object PluginNativeLoader {
      */
     fun loadLibrary(name: String) {
         if (ndl != null) {
-            val lib = (ndl + File.separator
-                    + System.mapLibraryName(name))
-            if (File(lib).exists()) {
-                System.load(lib)
-            }
+            val lib = (ndl + File.separator + System.mapLibraryName(name))
+            if (File(lib).exists()) System.load(lib)
         } else {
             throw IllegalArgumentException("NativeLoader not initialized")
         }

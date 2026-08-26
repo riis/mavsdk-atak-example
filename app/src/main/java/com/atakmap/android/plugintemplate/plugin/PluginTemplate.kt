@@ -2,9 +2,11 @@ package com.atakmap.android.plugintemplate.plugin
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.view.View
 import android.widget.TextView
 import com.atak.plugins.impl.PluginContextProvider
 import com.atak.plugins.impl.PluginLayoutInflater
+import com.atakmap.android.maps.MapView
 import com.atakmap.coremap.log.Log
 import gov.tak.api.commons.graphics.Bitmap
 import gov.tak.api.plugin.IPlugin
@@ -18,189 +20,149 @@ import gov.tak.platform.marshal.MarshalManager
 import io.mavsdk.MavsdkEventQueue
 import io.mavsdk.System
 import io.mavsdk.mavsdkserver.MavsdkServer
-import io.mavsdk.telemetry.Telemetry
-import io.reactivex.disposables.Disposable
-import io.reactivex.functions.Consumer
+import io.reactivex.Flowable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.reactive.asFlow
 
-class PluginTemplate(serviceController: IServiceController) : IPlugin {
-    var serviceController: IServiceController?
-    var pluginContext: Context? = null
-    var uiService: IHostUIService?
-    var toolbarItem: ToolbarItem?
-    var templatePane: Pane? = null
-    private val coroutineScope = CoroutineScope(Dispatchers.IO)
-
-    private var positionTextView: TextView? = null
-
-    private val mavSdkServer = MavsdkServer()
-    private var drone: System? = null
-    private var isMavSdkServerRunning = false
-    private val disposables: MutableList<Disposable> = mutableListOf()
-
-    private val _position = MutableStateFlow(Pair(0.0, 0.0))
-    private val position = _position.asStateFlow()
+class PluginTemplate(
+    serviceController: IServiceController,
+) : IPlugin {
+    private lateinit var pluginContext: Context
+    private var mavsdkServer: MavsdkServer
+    private var uiService: IHostUIService = serviceController.getService(IHostUIService::class.java)
+    private val ctxProvider: PluginContextProvider? = serviceController.getService(PluginContextProvider::class.java)
+    private var toolbarItem: ToolbarItem
+    private lateinit var templatePane: Pane
+    private lateinit var drone: System
+    private var isMavsdkServerRunning = false
+    private var templateView: View
+    private var locationTextView: TextView
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     init {
-        this.serviceController = serviceController
-        val ctxProvider = serviceController
-            .getService<PluginContextProvider?>(PluginContextProvider::class.java)
         if (ctxProvider != null) {
-            pluginContext = ctxProvider.getPluginContext()
-            pluginContext!!.setTheme(R.style.ATAKPluginTheme)
+            pluginContext = ctxProvider.pluginContext
+            pluginContext.setTheme(R.style.ATAKPluginTheme)
         }
-
-        // obtain the UI service
-        uiService = serviceController.getService<IHostUIService?>(IHostUIService::class.java)
-
+        // pluginContext is a createPackageContext()-style resource context -
+        // it can read the plugin's own resources but has no filesystem write
+        // access to that package's private data dir, since plugin code runs
+        // under ATAK's own process/uid, not the plugin package's uid. So the
+        // mavsdk-server metadata cache dir must live under a base directory
+        // the running process actually owns, e.g. the real host context's
+        // own cache dir, not pluginContext.cacheDir.
+        val appContext = MapView.getMapView().context
+        mavsdkServer = MavsdkServer(appContext)
+        templateView = PluginLayoutInflater.inflate(pluginContext, R.layout.main_layout, null)
+        locationTextView = templateView.findViewById(R.id.locationTextView)
+        locationTextView.text = pluginContext.getString(R.string.position_lat_long, 0.0, 0.0)
         // initialize the toolbar button for the plugin
 
-        // create the button
-        toolbarItem = ToolbarItem.Builder(
-            pluginContext!!.getString(R.string.app_name),
-            MarshalManager.marshal<Bitmap?, Drawable?>(
-                pluginContext!!.getResources().getDrawable(R.drawable.ic_launcher),
-                Drawable::class.java,
-                Bitmap::class.java
-            )
-        )
-            .setListener(object : ToolbarItemAdapter() {
-                override fun onClick(item: ToolbarItem?) {
-                    showPane()
-                }
-            })
-            .build()
+        // create the button and set the identifier to be well known
+        // if you fail to do this, the toolbar configuration will never
+        // be able to find it again after the user moves the icon.
+        toolbarItem =
+            ToolbarItem
+                .Builder(
+                    pluginContext.getString(R.string.app_name),
+                    MarshalManager.marshal(
+                        pluginContext.resources.getDrawable(R.drawable.ic_launcher),
+                        Drawable::class.java,
+                        Bitmap::class.java,
+                    ),
+                ).setListener(
+                    object : ToolbarItemAdapter() {
+                        override fun onClick(item: ToolbarItem?) {
+                            showPane()
+                        }
+                    },
+                ).setIdentifier(pluginContext.packageName)
+                .build()
     }
 
     override fun onStart() {
         // the plugin is starting, add the button to the toolbar
-        if (uiService == null) return
-
-        uiService!!.addToolbarItem(toolbarItem)
-        if (!isMavSdkServerRunning) {
-            runMavSdkServer()
-        }
+        if (!isMavsdkServerRunning) runMavsdkServer()
+        uiService.addToolbarItem(toolbarItem)
     }
 
     override fun onStop() {
         // the plugin is stopping, remove the button from the toolbar
-        if (uiService == null) return
+        if (isMavsdkServerRunning) stopMavsdkServer()
+        uiService.removeToolbarItem(toolbarItem)
+    }
 
-        uiService!!.removeToolbarItem(toolbarItem)
-        if (isMavSdkServerRunning) {
-            destroyMavsdkServer()
+    private fun stopMavsdkServer() {
+        MavsdkEventQueue.executor().execute {
+            uiScope.cancel()
+            drone.dispose()
+            mavsdkServer.stop()
+            mavsdkServer.destroy()
+            isMavsdkServerRunning = false
         }
-        coroutineScope.cancel()
     }
 
     private fun showPane() {
         // instantiate the plugin view if necessary
-        if (templatePane == null) {
-            // Remember to use the PluginLayoutInflator if you are actually inflating a custom view
-            // In this case, using it is not necessary - but I am putting it here to remind
-            // developers to look at this Inflator
-
-            val view = PluginLayoutInflater.inflate(
-                pluginContext,
-                R.layout.main_layout,
-                null
-            )
-            positionTextView = view.findViewById(R.id.positionTextView)
-
-            templatePane = PaneBuilder(view) // relative location is set to default; pane will switch location dependent on
+        templatePane =
+            PaneBuilder(templateView)
+                // relative location is set to default; pane will switch location dependent on
                 // current orientation of device screen
                 .setMetaValue(
                     Pane.RELATIVE_LOCATION,
-                    Pane.Location.Default
+                    Pane.Location.Default,
                 ) // pane will take up 50% of screen width in landscape mode
                 .setMetaValue(
                     Pane.PREFERRED_WIDTH_RATIO,
-                    0.5
+                    0.5,
                 ) // pane will take up 50% of screen height in portrait mode
                 .setMetaValue(Pane.PREFERRED_HEIGHT_RATIO, 0.5)
                 .build()
 
-            coroutineScope.launch {
-                position.collect { pair ->
-                    val positionString = "Position: (${pair.first}, ${pair.second})"
-                    Log.d(TAG, "position collected: $positionString")
-                    withContext(Dispatchers.Main) {
-                        if (positionTextView == null) {
-                            Log.e(TAG, "positionTextView is null!")
-                        } else {
-                            Log.d(TAG, "updating TextView with: $positionString")
-                            positionTextView?.text = positionString
-                        }
-                    }
-                }
-            }
-        }
-
         // if the plugin pane is not visible, show it!
-        if (!uiService!!.isPaneVisible(templatePane)) {
-            uiService!!.showPane(templatePane, null)
+        if (!uiService.isPaneVisible(templatePane)) {
+            uiService.showPane(templatePane, null)
         }
     }
 
-    private fun runMavSdkServer() {
-        MavsdkEventQueue.executor().execute {
-            val mavSdkServerPort: Int = mavSdkServer.run("udp://:14550")
+    private fun runMavsdkServer() {
+        MavsdkEventQueue.executor().execute(
+            {
+                val mavsdkServerPort: Int = mavsdkServer.run("udp://:14550")
+                drone = System(BACKEND_IP_ADDRESS, mavsdkServerPort)
+                val telemetry = drone.telemetry
+                isMavsdkServerRunning = true
 
-            drone = System(
-                BACKEND_IP_ADDRESS,
-                mavSdkServerPort
-            )
-
-            disposables.add(
-                drone!!.telemetry.flightMode.distinctUntilChanged()
-                    .subscribe(Consumer<Telemetry.FlightMode> { flightMode ->
-                        Log.d(TAG, "Flight mode: $flightMode")
-                    })
-            )
-            disposables.add(
-                drone!!.telemetry.getArmed().distinctUntilChanged()
-                    .subscribe(Consumer<Boolean> { armed: Boolean ->
-                        Log.d(TAG,"Armed: $armed")
-                    })
-            )
-            disposables.add(
-                drone!!.telemetry.getPosition()
-                    .subscribe(Consumer<Telemetry.Position> { position: Telemetry.Position ->
-                        val latLng: Pair<Double, Double> = Pair(position.latitudeDeg, position.longitudeDeg)
-                        Log.d(TAG, "position: (${latLng.first}, ${latLng.second})")
-                        _position.update { latLng }
-                    })
-            )
-            isMavSdkServerRunning = true
-        }
+                telemetry.apply {
+                    position
+                        .asDistinctFlow()
+                        .map { pos -> pluginContext.getString(R.string.position_lat_long, pos.latitudeDeg, pos.longitudeDeg) }
+                        .subscribe { locationTextView.text = it }
+                    armed
+                        .asDistinctFlow()
+                        .subscribe { armed -> Log.d(TAG, "armed: $armed") }
+                    flightMode
+                        .asDistinctFlow()
+                        .subscribe { flightMode -> Log.d(TAG, "flight mode: $flightMode") }
+                }
+            },
+        )
     }
 
-    private fun destroyMavsdkServer() {
-        MavsdkEventQueue.executor().execute {
-            for (disposable in disposables) {
-                disposable.dispose()
-            }
-            disposables.clear()
-            drone?.dispose()
-            drone = null
-            mavSdkServer.stop()
-            mavSdkServer.destroy()
+    private fun <T : Any> Flowable<T>.asDistinctFlow(): Flow<T> = this.asFlow().distinctUntilChanged()
 
-            isMavSdkServerRunning = false
-        }
-    }
+    private fun <T : Any> Flow<T>.subscribe(action: suspend (value: T) -> Unit) = this.onEach { action(it) }.launchIn(uiScope)
 
     companion object {
         private const val TAG = "PluginTemplate"
-        // phone 192.168.2.15
-        // pc
-        private const val BACKEND_IP_ADDRESS: String = "127.0.0.1"
+        private const val BACKEND_IP_ADDRESS = "127.0.0.1"
     }
 }

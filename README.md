@@ -4,7 +4,7 @@ MavSDK ATAK Plugin Example
 _________________________________________________________________
 PURPOSE AND CAPABILITIES
 
-This plugin showcases a modern (5.5) ATAK plugin using the new recommended formatting provided by TAK
+This plugin showcases a modern (5.8) ATAK plugin using the new recommended formatting provided by TAK
 
 
 _________________________________________________________________
@@ -36,9 +36,9 @@ COMPILATION
 
 ## Compilation Instructions
 
-1. Download the 5.5 Release from tak.gov
-2. Unzip the 5.5 Release to a directory of your choice
-3. `cd` into the 5.5 Release directory
+1. Download the 5.8 Release from tak.gov
+2. Unzip the 5.8 Release to a directory of your choice
+3. `cd` into the 5.8 Release directory
 4. make a directory called `plugins` if it doesn't already exist
 5. `git clone` this repository into the `plugins` directory
 6. Open it in Android Studio
@@ -52,6 +52,91 @@ COMPILATION
 3. For me this looks like `docker run --rm -it -p 8554:8554 jonasvautherin/px4-gazebo-headless:1.13.2 -v typhoon_h480 192.168.2.15 192.168.2.182`
 4. Run the app after setting it up from steps above
 5. Open side bar and navigate to this plugin -> check side bar
+
+_________________________________________________________________
+UPGRADING THE MAVSDK DEPENDENCY TO 3.16.0
+
+This project was migrated from `io.mavsdk:mavsdk:1.3.1` to `3.16.0`. If you're upgrading an older plugin, or basing a new one off an older MavSDK example, the following changes are required.
+
+## 1. Bump the dependency versions
+
+`app/build.gradle`:
+
+```gradle
+implementation 'io.mavsdk:mavsdk:3.16.0'
+implementation 'io.mavsdk:mavsdk-server:3.16.0'
+```
+
+This project also moved these coordinates into `gradle/libs.versions.toml`:                                                                                                                   
+                                                                                                                                                                                              
+```toml                                                                                                                                                                                       
+[versions]                                                                                                                                                                                    
+mavsdk = "3.16.0"                                                                                                                                                                             
+                                                                                                                                                                                              
+[libraries]                                                                                                                                                                                   
+mavsdk = { group = "io.mavsdk", name = "mavsdk", version.ref = "mavsdk" }                                                                                                                     
+mavsdk-server = { group = "io.mavsdk", name = "mavsdk-server", version.ref = "mavsdk" }
+```
+
+## 2. `MavsdkServer` now requires a `Context`
+
+3.16.0's `MavsdkServer` constructor takes an Android `Context` (it needs a writable cache directory for gRPC metadata). The plugin's own `pluginContext` (from `PluginContextProvider`) can't be used for this: it's a `createPackageContext()`-style resource context that can read the plugin's resources but has no filesystem write access to the plugin package's private data dir, since plugin code actually runs under ATAK's process/uid, not the plugin's own uid. Use the host app's context instead:
+
+```kotlin
+val appContext = MapView.getMapView().context
+mavsdkServer = MavsdkServer(appContext)
+```
+
+## 3. `Telemetry` streams are exposed as RxJava `Flowable`, not manually-disposed `Observable`s
+
+The old pattern of collecting a `MutableList<Disposable>` and disposing each one by hand in a `destroyMavsdkServer()` method still compiles against 3.16.0, but this example instead bridges each `Flowable` to a coroutine `Flow` with `kotlinx-coroutines-rx3` and collects it in a `CoroutineScope`, which is simpler to tear down (just cancel the scope):
+
+```gradle
+implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-rx3:1.11.0'
+```
+
+```kotlin
+private fun <T : Any> Flowable<T>.asDistinctFlow(): Flow<T> =
+    this.asFlow().distinctUntilChanged()
+
+private fun <T : Any> Flow<T>.subscribe(action: suspend (value: T) -> Unit) =
+    this.onEach { action(it) }.launchIn(uiScope)
+
+// usage
+drone.telemetry.position.asDistinctFlow()
+    .map { pos -> "Position: ${pos.latitudeDeg}, ${pos.longitudeDeg}" }
+    .subscribe { locationTextView.text = it }
+```
+
+Tear-down on `onStop()` becomes `uiScope.cancel()` followed by `drone.dispose()`, `mavsdkServer.stop()`, and `mavsdkServer.destroy()` — no disposable-list bookkeeping needed.
+
+## 4. `mavsdk-server`'s native library has to be packaged by hand
+
+The prebuilt `libmavsdk_server.so` shipped inside the 3.16.0 `mavsdk-server` AAR is dynamically linked against `libc++_shared.so`, but the AAR does not bundle that dependency. Because this plugin has no native (NDK) build step of its own, AGP never has a reason to package `libc++_shared.so` automatically, so it has to be copied out of the configured NDK for each ABI before the build runs:
+
+```gradle
+def ndkAbiToTriple = [
+        'armeabi-v7a': 'arm-linux-androideabi',
+        'arm64-v8a'  : 'aarch64-linux-android',
+        'x86'        : 'i686-linux-android',
+        'x86_64'     : 'x86_64-linux-android'
+]
+
+tasks.register('copyLibcppShared') {
+    doLast {
+        // copies toolchains/llvm/prebuilt/<host-tag>/sysroot/usr/lib/<triple>/libc++_shared.so
+        // out of android.ndkDirectory into src/main/jniLibs/<abi> for every supported ABI
+    }
+}
+
+preBuild.dependsOn copyLibcppShared
+```
+
+This requires `android.ndkVersion` to be set (this project pins `30.0.15729638`) and that NDK version to be installed via the SDK manager — otherwise the task prints a warning and skips the missing ABI.
+
+## 5. Bumped minSdkVersion to 24
+
+Also bumped alongside the MavSDK update: `minSdkVersion` 21 → 24 since this is the minimum declared in `mavsdk-server` in `3.16.0`
 
 _________________________________________________________________
 DEVELOPER NOTES

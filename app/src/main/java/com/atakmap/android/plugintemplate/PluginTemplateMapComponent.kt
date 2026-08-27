@@ -14,16 +14,19 @@ class PluginTemplateMapComponent : DropDownMapComponent() {
     private var ddr: PluginTemplateDropDownReceiver? = null
 
     override fun onCreate(
-        context: Context, intent: Intent?,
-        view: MapView
+        context: Context,
+        intent: Intent?,
+        view: MapView,
     ) {
         context.setTheme(R.style.ATAKPluginTheme)
         super.onCreate(context, intent, view)
         pluginContext = context
 
-        ddr = PluginTemplateDropDownReceiver(
-            view, context
-        )
+        ddr =
+            PluginTemplateDropDownReceiver(
+                view,
+                context,
+            )
 
         Log.d(TAG, "registering the plugin filter")
         val ddFilter = DocumentedIntentFilter()
@@ -31,7 +34,10 @@ class PluginTemplateMapComponent : DropDownMapComponent() {
         registerDropDownReceiver(ddr, ddFilter)
     }
 
-    override fun onDestroyImpl(context: Context?, view: MapView) {
+    override fun onDestroyImpl(
+        context: Context?,
+        view: MapView,
+    ) {
         super.onDestroyImpl(context, view)
     }
 

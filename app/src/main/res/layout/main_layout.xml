@@ -17,7 +17,7 @@
             android:id="@+id/positionTextView"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/position_0_0_0_0" />
+            android:text="@string/position_lat_long" />
 
     </LinearLayout>
 </ScrollView>
